@@ -1,0 +1,171 @@
+.container {
+  background: linear-gradient(165deg, #fdf6f0 0%, #faf0f6 40%, #f5effa 100%);
+  min-height: 100vh;
+  padding: 30px 16px 40px;
+}
+
+.alarm-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 24px;
+}
+
+.alarm-title {
+  color: #5b3e6e;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.alarm-count {
+  color: #9b85ae;
+  font-size: 14px;
+}
+
+.clear-btn {
+  padding: 6px 16px;
+  border-radius: 20px;
+  background: rgba(201, 91, 91, 0.10);
+  border: 1px solid rgba(201, 91, 91, 0.15);
+  color: #c95b5b;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.clear-btn:active {
+  transform: scale(0.92);
+  background: rgba(201, 91, 91, 0.20);
+}
+
+.alarm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.alarm-item {
+  display: flex;
+  align-items: stretch;
+  background: rgba(255, 255, 255, 0.60);
+  border-radius: 18px;
+  padding: 18px 16px;
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(210, 190, 225, 0.15);
+  box-shadow: 0 4px 14px rgba(163, 142, 188, 0.06);
+  position: relative;
+  overflow: hidden;
+}
+
+.alarm-level {
+  width: 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  margin-right: 14px;
+}
+
+.alarm-level.level-mild {
+  background: #f39c12;
+}
+
+.alarm-level.level-medium {
+  background: #e67e22;
+}
+
+.alarm-level.level-severe {
+  background: #e74c3c;
+}
+
+.alarm-level.level-emergency {
+  background: #c0392b;
+}
+
+.alarm-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alarm-type {
+  color: #4a2e5e;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.alarm-desc {
+  color: #5b3e6e;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.alarm-time {
+  color: #b8a6c7;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+.alarm-tag {
+  padding: 4px 14px;
+  border-radius: 14px;
+  font-size: 12px;
+  font-weight: 600;
+  align-self: center;
+  flex-shrink: 0;
+}
+
+.alarm-tag.mild {
+  background: rgba(243, 156, 18, 0.12);
+  color: #c0392b;
+}
+
+.alarm-tag.medium {
+  background: rgba(230, 126, 34, 0.12);
+  color: #d35400;
+}
+
+.alarm-tag.severe {
+  background: rgba(231, 76, 60, 0.12);
+  color: #c0392b;
+}
+
+.alarm-tag.emergency {
+  background: rgba(192, 57, 43, 0.15);
+  color: #a93226;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 80px 0;
+}
+
+.empty-icon {
+  font-size: 80px;
+  margin-bottom: 20px;
+}
+
+.empty-text {
+  color: #5b3e6e;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.empty-sub {
+  color: #b8a6c7;
+  font-size: 16px;
+  margin-top: 8px;
+}
+
+.bottom-tip {
+  text-align: center;
+  padding: 24px 0 10px;
+  color: #c9b8d8;
+  font-size: 13px;
+}

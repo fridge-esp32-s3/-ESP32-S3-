@@ -1,0 +1,6 @@
+page {
+  background: linear-gradient(165deg, #fdf6f0 0%, #faf0f6 40%, #f5effa 100%);
+  min-height: 100vh;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  color: #4a2e5e;
+}

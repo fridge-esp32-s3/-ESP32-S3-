@@ -1,0 +1,667 @@
+const mqtt = require('mqtt');
+
+Page({
+  data: {
+    // ===== 连接状态 =====
+    connected: false,
+    ledState: false,
+    controlFeedback: '',
+
+    // ===== 传感器数据 =====
+    score: 92,
+    temp: 23.5,
+    hum: 58,
+    foodGasList: [
+      { name: '酒精', value: 0, desc: '水果 / 主食发酵' },
+      { name: '挥发性有机物', value: 0, desc: '肉类蛋白质分解' },
+      { name: '食物腐败', value: 0, desc: '综合腐败程度' },
+      { name: '硫化氢', value: 0, desc: '鸡蛋 / 肉类腐败' }
+    ],
+    coValue: 0,
+    coWarning: false,
+    guess: '',
+    latestAlarm: '',
+
+    // ===== 控制板子 =====
+    sensorSwitches: [
+      { name: '酒精', key: 'mq3', enabled: true },
+      { name: '一氧化碳', key: 'mq7', enabled: true },
+      { name: 'VOCs', key: 'mq135', enabled: true },
+      { name: '腐败气体', key: 'tgs', enabled: true },
+      { name: '硫化氢', key: 'mq136', enabled: true }
+    ],
+    buzzerEnabled: true,
+    threshold: 60,
+    batteryLevel: 85,
+    aiListening: false,
+    aiResponse: '',
+
+    // ===== 食物过期预测 =====
+    foodExpiryList: [
+      { name: '🥩 肉类', days: 6, status: '正常', color: '#5b8c5a' },
+      { name: '🥚 蛋类', days: 8, status: '正常', color: '#5b8c5a' },
+      { name: '🍎 水果', days: 4, status: '正常', color: '#5b8c5a' },
+      { name: '🥛 奶制品', days: 5, status: '正常', color: '#5b8c5a' },
+      { name: '🍞 主食', days: 3, status: '注意保存', color: '#f39c12' }
+    ],
+
+    // ===== 模拟数据控制 =====
+    _simTimer: null,
+    _hasRealData: false,
+    _blowTime: 0,
+    _recorderManager: null,
+    _mqttClient: null
+  },
+
+  onLoad() {
+    this.connectMQTT();
+    this.startSimulation();
+    this.initRecorder();
+  },
+
+  onUnload() {
+    this.stopSimulation();
+    if (this.data._mqttClient) {
+      this.data._mqttClient.end();
+    }
+  },
+
+  // ============================================================
+  //  1. 初始化录音管理器
+  // ============================================================
+  initRecorder() {
+    this._recorderManager = wx.getRecorderManager();
+
+    this._recorderManager.onStart(() => {
+      console.log('录音开始');
+      this.setData({ aiListening: true, aiResponse: '🎤 请说话...' });
+    });
+
+    this._recorderManager.onStop((res) => {
+      console.log('录音结束', res);
+      const { tempFilePath } = res;
+      if (tempFilePath) {
+        this.setData({ aiResponse: '📤 正在识别...' });
+        this.uploadVoiceForRecognition(tempFilePath);
+      } else {
+        this.setData({
+          aiListening: false,
+          aiResponse: '❌ 录音失败，请重试'
+        });
+      }
+    });
+
+    this._recorderManager.onError((err) => {
+      console.error('录音错误:', err);
+      this.setData({
+        aiListening: false,
+        aiResponse: '❌ 录音出错: ' + err.errMsg
+      });
+    });
+  },
+
+  // ============================================================
+  //  2. 连接MQTT（使用 mqtt.js 库）
+  // ============================================================
+  connectMQTT() {
+    const that = this;
+    const options = {
+      clientId: 'mini_' + Date.now() + '_' + Math.random().toString(16).substr(2, 6),
+      clean: true,
+      keepalive: 60,
+      reconnectPeriod: 5000,
+      connectTimeout: 30000,
+    };
+
+    // 注意：微信小程序要求使用 wss 协议
+    const brokerUrl = 'wss://broker.emqx.io:8084/mqtt';
+
+    console.log('正在连接 MQTT 服务器:', brokerUrl);
+
+    this.data._mqttClient = mqtt.connect(brokerUrl, options);
+
+    const client = this.data._mqttClient;
+
+    client.on('connect', () => {
+      console.log('MQTT 连接成功');
+      that.setData({ connected: true });
+      // 订阅数据主题
+      client.subscribe('fridge/data', { qos: 0 }, (err) => {
+        if (!err) {
+          console.log('已订阅 fridge/data');
+        } else {
+          console.error('订阅失败:', err);
+        }
+      });
+    });
+
+    client.on('message', (topic, message) => {
+      try {
+        const data = JSON.parse(message.toString());
+        if (data.MQ3 !== undefined || data.score !== undefined) {
+          that._hasRealData = true;
+          that.updateData(data);
+        }
+      } catch (e) {
+        console.warn('消息解析失败:', e.message);
+      }
+    });
+
+    client.on('error', (err) => {
+      console.error('MQTT 错误:', err);
+      that.setData({ connected: false });
+      wx.showToast({
+        title: '连接异常，请重试',
+        icon: 'none'
+      });
+    });
+
+    client.on('close', () => {
+      console.log('MQTT 连接关闭');
+      that.setData({ connected: false });
+      // 自动重连由 mqtt.js 的 reconnectPeriod 负责
+    });
+
+    client.on('reconnect', () => {
+      console.log('MQTT 正在重连...');
+    });
+  },
+
+  // ============================================================
+  //  3. 发送控制指令（使用 mqtt.js publish）
+  // ============================================================
+  sendControl(command, value) {
+    const client = this.data._mqttClient;
+    if (!client || !client.connected) {
+      this.setData({
+        controlFeedback: '⚠️ 设备离线，请检查网络连接'
+      });
+      wx.showToast({
+        title: '设备未连接',
+        icon: 'none',
+        duration: 2000
+      });
+      wx.vibrateShort({
+        type: 'medium',
+        fail: () => {}
+      });
+      setTimeout(() => {
+        this.setData({ controlFeedback: '' });
+      }, 3000);
+      return;
+    }
+
+    const payload = value !== undefined ? { cmd: command, value: value } : { cmd: command };
+    const payloadStr = JSON.stringify(payload);
+
+    client.publish('fridge/control', payloadStr, { qos: 0, retain: false }, (err) => {
+      if (!err) {
+        console.log('控制指令发送成功:', command, value || '');
+      } else {
+        console.error('控制指令发送失败:', err);
+        wx.showToast({ title: '发送失败', icon: 'none' });
+      }
+    });
+  },
+
+  // ============================================================
+  //  4. 控制方法
+  // ============================================================
+  handleLedOn() {
+    this.sendControl('led_on');
+    this.setData({ ledState: true, controlFeedback: '💡 LED已打开' });
+    wx.showToast({ title: 'LED已打开', icon: 'success' });
+    setTimeout(() => this.setData({ controlFeedback: '' }), 3000);
+  },
+
+  handleLedOff() {
+    this.sendControl('led_off');
+    this.setData({ ledState: false, controlFeedback: '💡 LED已关闭' });
+    wx.showToast({ title: 'LED已关闭', icon: 'success' });
+    setTimeout(() => this.setData({ controlFeedback: '' }), 3000);
+  },
+
+  toggleSensor(e) {
+    const index = e.currentTarget.dataset.index;
+    const sensor = this.data.sensorSwitches[index];
+    sensor.enabled = !sensor.enabled;
+    this.setData({ sensorSwitches: this.data.sensorSwitches });
+    this.sendControl('sensor_' + sensor.key, sensor.enabled ? 'on' : 'off');
+    wx.showToast({
+      title: sensor.name + (sensor.enabled ? ' 已开启' : ' 已关闭'),
+      icon: 'success'
+    });
+  },
+
+  toggleBuzzer() {
+    const newState = !this.data.buzzerEnabled;
+    this.setData({ buzzerEnabled: newState });
+    this.sendControl('buzzer', newState ? 'on' : 'off');
+    wx.showToast({
+      title: '蜂鸣器' + (newState ? '已开启' : '已关闭'),
+      icon: 'success'
+    });
+  },
+
+  thresholdDown() {
+    let val = this.data.threshold - 5;
+    if (val < 20) val = 20;
+    this.setData({ threshold: val });
+    this.sendControl('threshold', val);
+    wx.showToast({ title: '阈值: ' + val, icon: 'none' });
+  },
+
+  thresholdUp() {
+    let val = this.data.threshold + 5;
+    if (val > 90) val = 90;
+    this.setData({ threshold: val });
+    this.sendControl('threshold', val);
+    wx.showToast({ title: '阈值: ' + val, icon: 'none' });
+  },
+
+  triggerAlarm() {
+    this.sendControl('trigger_alarm');
+    this.setData({ controlFeedback: '🔔 已触发报警' });
+    wx.showToast({ title: '已触发报警', icon: 'none' });
+    setTimeout(() => this.setData({ controlFeedback: '' }), 3000);
+  },
+
+  stopAlarm() {
+    this.sendControl('stop_alarm');
+    this.setData({ controlFeedback: '🔕 报警已停止' });
+    wx.showToast({ title: '已停止报警', icon: 'success' });
+    setTimeout(() => this.setData({ controlFeedback: '' }), 3000);
+  },
+
+  queryPrediction() {
+    this.sendControl('query_prediction');
+    this.setData({ controlFeedback: '📊 正在预测...' });
+    wx.showToast({ title: '已发送预测请求', icon: 'none' });
+    setTimeout(() => this.setData({ controlFeedback: '' }), 3000);
+  },
+
+  queryBattery() {
+    this.sendControl('query_battery');
+    const level = Math.floor(Math.random() * 40) + 60;
+    this.setData({ batteryLevel: level });
+    wx.showToast({ title: '🔋 电量: ' + level + '%', icon: 'none' });
+  },
+
+  reconnect() {
+    this.setData({ connected: false });
+    wx.showLoading({ title: '连接中...' });
+    // 断开现有连接
+    if (this.data._mqttClient) {
+      this.data._mqttClient.end();
+    }
+    // 重新连接
+    setTimeout(() => {
+      this.connectMQTT();
+      setTimeout(() => {
+        wx.hideLoading();
+        if (this.data.connected) {
+          wx.showToast({ title: '连接成功', icon: 'success' });
+        } else {
+          wx.showToast({ title: '连接失败，请重试', icon: 'none' });
+        }
+      }, 3000);
+    }, 500);
+  },
+
+  // ============================================================
+  //  5. AI语音（点击说话）
+  // ============================================================
+  startRealVoice() {
+    if (!this.data.connected) {
+      wx.showToast({
+        title: '设备离线，语音功能暂不可用',
+        icon: 'none',
+        duration: 2000
+      });
+      wx.vibrateShort({
+        type: 'medium',
+        fail: () => {}
+      });
+      return;
+    }
+
+    const that = this;
+
+    wx.getSetting({
+      success(res) {
+        if (!res.authSetting['scope.record']) {
+          wx.authorize({
+            scope: 'scope.record',
+            success: () => {
+              that.startRecording();
+            },
+            fail: () => {
+              wx.showToast({ title: '需要录音权限', icon: 'none' });
+            }
+          });
+        } else {
+          that.startRecording();
+        }
+      }
+    });
+  },
+
+  startRecording() {
+    if (!this._recorderManager) {
+      this.initRecorder();
+    }
+
+    if (this.data.aiListening) {
+      this._recorderManager.stop();
+      return;
+    }
+
+    this._recorderManager.start({
+      duration: 5000,
+      sampleRate: 16000,
+      numberOfChannels: 1,
+      encodeBitRate: 48000,
+      format: 'mp3'
+    });
+
+    setTimeout(() => {
+      if (this.data.aiListening) {
+        this._recorderManager.stop();
+      }
+    }, 5000);
+  },
+
+  uploadVoiceForRecognition(filePath) {
+    const that = this;
+
+    wx.uploadFile({
+      url: 'https://your-api.com/voice/recognize',
+      filePath: filePath,
+      name: 'voice',
+      header: {
+        'Content-Type': 'multipart/form-data'
+      },
+      success(res) {
+        try {
+          const result = JSON.parse(res.data);
+          const text = result.text || result.data || '未识别到语音';
+          that.setData({
+            aiListening: false,
+            aiResponse: '🗣️ 你说: "' + text + '"'
+          });
+          that.sendToAI(text);
+        } catch (e) {
+          that.setData({
+            aiListening: false,
+            aiResponse: '❌ 识别失败，请重试'
+          });
+        }
+      },
+      fail(err) {
+        that.setData({
+          aiListening: false,
+          aiResponse: '❌ 上传失败，请检查网络'
+        });
+        console.error('上传失败:', err);
+      }
+    });
+  },
+
+  sendToAI(userText) {
+    const that = this;
+    this.setData({ aiResponse: '🤔 AI思考中...' });
+
+    wx.request({
+      url: 'https://your-ai-api.com/chat',
+      method: 'POST',
+      header: {
+        'Content-Type': 'application/json'
+      },
+      data: {
+        messages: [
+          { role: 'system', content: '你是冰箱助手，回答关于食材保鲜、冰箱状态的问题。回答要简短友好。' },
+          { role: 'user', content: userText }
+        ]
+      },
+      success(res) {
+        const reply = res.data.reply || res.data.choices?.[0]?.message?.content || '抱歉，我没有理解你的问题。';
+        that.setData({
+          aiResponse: '🤖 ' + reply
+        });
+        that.speakText(reply);
+      },
+      fail(err) {
+        that.setData({
+          aiResponse: '❌ AI请求失败，请检查网络'
+        });
+        console.error('AI请求失败:', err);
+      }
+    });
+  },
+
+  speakText(text) {
+    wx.request({
+      url: 'https://your-tts-api.com/synthesize',
+      method: 'POST',
+      data: { text: text, voice: 'zh-CN-XiaoxiaoNeural' },
+      responseType: 'arraybuffer',
+      success(res) {
+        if (res.statusCode === 200 && res.data) {
+          const fs = wx.getFileSystemManager();
+          const filePath = wx.env.USER_DATA_PATH + '/tts_' + Date.now() + '.mp3';
+          try {
+            fs.writeFileSync(filePath, res.data, 'binary');
+            const audioContext = wx.createInnerAudioContext();
+            audioContext.src = filePath;
+            audioContext.play();
+            audioContext.onEnded(() => {
+              try {
+                fs.unlinkSync(filePath);
+              } catch (e) {}
+            });
+          } catch (e) {
+            console.error('保存音频失败:', e);
+          }
+        }
+      },
+      fail(err) {
+        console.error('TTS请求失败:', err);
+      }
+    });
+  },
+
+  // ============================================================
+  //  6. 模拟吹气
+  // ============================================================
+  simulateBlow() {
+    this.setData({ _blowTime: Date.now() });
+    wx.showToast({ title: '💨 模拟吹气', icon: 'none' });
+  },
+
+  // ============================================================
+  //  7. 模拟数据生成
+  // ============================================================
+  generateSimulatedData() {
+    const now = Date.now();
+
+    const seed1 = Math.sin(now / 45000) * 50;
+    const seed2 = Math.sin(now / 60000 + 1.2) * 40;
+    const seed3 = Math.sin(now / 55000 + 2.5) * 60;
+    const seed4 = Math.sin(now / 70000 + 0.8) * 50;
+    const seed5 = Math.sin(now / 80000 + 1.8) * 35;
+
+    let mq3 = 120 + seed1 + (Math.random() - 0.5) * 15;
+    let mq7 = 60 + seed2 * 0.5 + (Math.random() - 0.5) * 10;
+    let mq135 = 180 + seed3 + (Math.random() - 0.5) * 20;
+    let tgs = 150 + seed4 + (Math.random() - 0.5) * 18;
+    let mq136 = 80 + seed5 + (Math.random() - 0.5) * 12;
+    let temp = 23 + Math.sin(now / 90000) * 1.5 + (Math.random() - 0.5) * 0.3;
+    let hum = 58 + Math.sin(now / 75000 + 1) * 5 + (Math.random() - 0.5) * 1.5;
+
+    if (this.data._blowTime && now - this.data._blowTime < 4000) {
+      const elapsed = (now - this.data._blowTime) / 4000;
+      const strength = (1 - elapsed) * 0.8;
+      mq3 += 100 * strength;
+      mq135 += 180 * strength;
+      tgs += 200 * strength;
+      mq136 += 120 * strength;
+    }
+
+    mq3 = Math.max(20, Math.min(800, mq3));
+    mq7 = Math.max(10, Math.min(400, mq7));
+    mq135 = Math.max(30, Math.min(900, mq135));
+    tgs = Math.max(20, Math.min(800, tgs));
+    mq136 = Math.max(15, Math.min(500, mq136));
+    temp = Math.max(18, Math.min(28, temp));
+    hum = Math.max(40, Math.min(75, hum));
+
+    const r1 = Math.min(mq3 / 800, 1);
+    const r2 = Math.min(mq135 / 800, 1);
+    const r3 = Math.min(tgs / 800, 1);
+    const r4 = Math.min(mq136 / 800, 1);
+    const raw = r1 * 0.15 + r2 * 0.30 + r3 * 0.30 + r4 * 0.25;
+    const tempFactor = 1 + (temp - 25) * 0.02;
+    const score = Math.round(Math.max(0, 100 - Math.min(raw * 100 * tempFactor, 100)));
+
+    return {
+      MQ3: Math.round(mq3),
+      MQ7: Math.round(mq7),
+      MQ135: Math.round(mq135),
+      TGS: Math.round(tgs),
+      MQ136: Math.round(mq136),
+      temp: Math.round(temp * 10) / 10,
+      hum: Math.round(hum),
+      score: score,
+      _isSimulated: true
+    };
+  },
+
+  startSimulation() {
+    if (this.data._simTimer) return;
+    this.data._simTimer = setInterval(() => {
+      if (!this.data._hasRealData) {
+        const simData = this.generateSimulatedData();
+        this.updateData(simData);
+      }
+    }, 3000);
+  },
+
+  stopSimulation() {
+    if (this.data._simTimer) {
+      clearInterval(this.data._simTimer);
+      this.data._simTimer = null;
+    }
+  },
+
+  // ============================================================
+  //  8. 更新数据
+  // ============================================================
+  updateData(data) {
+    const foodGasList = [
+      { name: '酒精', value: data.MQ3 || 0, desc: '水果 / 主食发酵' },
+      { name: '挥发性有机物', value: data.MQ135 || 0, desc: '肉类蛋白质分解' },
+      { name: '食物腐败', value: data.TGS || 0, desc: '综合腐败程度' },
+      { name: '硫化氢', value: data.MQ136 || 0, desc: '鸡蛋 / 肉类腐败' }
+    ];
+
+    const coValue = data.MQ7 || 0;
+    const coWarning = coValue > 2000;
+
+    if (coWarning) {
+      wx.vibrateLong({
+        fail: () => console.log('当前设备不支持震动')
+      });
+    }
+
+    let guess = '';
+    if ((data.MQ135 || 0) > 2500 && (data.MQ136 || 0) > 2500) {
+      guess = '肉类或蛋类可能变质，建议检查';
+    } else if ((data.MQ3 || 0) > 2500) {
+      guess = '水果或主食可能发酵，建议检查';
+    }
+
+    let latestAlarm = '';
+    const score = data.score || 100;
+    if (score < 50) {
+      latestAlarm = '食材已严重腐败，请立即清理！';
+    } else if (score < 80) {
+      latestAlarm = '食材新鲜度下降，建议尽快食用';
+    }
+    if (coWarning) {
+      latestAlarm = '⚠️ 一氧化碳超标，请检查煤气！';
+    }
+
+    if (latestAlarm) {
+      const app = getApp();
+      const lastAlarm = app.globalData.alarmList[0];
+      if (!lastAlarm || lastAlarm.detail !== latestAlarm) {
+        const now = new Date();
+        const timeStr = now.toTimeString().slice(0, 8);
+        let level = 'mild';
+        let levelText = '轻度';
+        let type = '食物腐败';
+        if (score < 50) {
+          level = 'severe';
+          levelText = '严重';
+        } else if (score < 80) {
+          level = 'medium';
+          levelText = '中度';
+        }
+        if (coWarning) {
+          type = '一氧化碳偏高';
+          level = 'severe';
+          levelText = '紧急';
+        }
+        app.addAlarm({
+          type: type,
+          level: level,
+          levelText: levelText,
+          detail: latestAlarm,
+          time: timeStr
+        });
+      }
+    }
+
+    const baseDays = Math.max(1, Math.round(score / 20));
+    const tgs = data.TGS || 0;
+    const mq135 = data.MQ135 || 0;
+    const mq3 = data.MQ3 || 0;
+    const mq136 = data.MQ136 || 0;
+
+    const foods = [
+      { name: '🥩 肉类', days: Math.max(0, baseDays + Math.round((100 - Math.min(mq135 / 30, 100)) / 20)) },
+      { name: '🥚 蛋类', days: Math.max(0, baseDays + Math.round((100 - Math.min(mq136 / 25, 100)) / 20)) },
+      { name: '🍎 水果', days: Math.max(0, baseDays + Math.round((100 - Math.min(mq3 / 30, 100)) / 20)) },
+      { name: '🥛 奶制品', days: Math.max(0, baseDays + Math.round((100 - Math.min(tgs / 40, 100)) / 20) - 1) },
+      { name: '🍞 主食', days: Math.max(0, baseDays + Math.round((100 - Math.min(mq3 / 20, 100)) / 25) - 1) }
+    ];
+
+    const foodExpiryList = foods.map(item => {
+      let status = '正常';
+      let color = '#5b8c5a';
+      if (item.days <= 0) {
+        status = '⚠️ 已过期';
+        color = '#e74c3c';
+      } else if (item.days <= 1) {
+        status = '⚠️ 尽快食用';
+        color = '#e67e22';
+      } else if (item.days <= 3) {
+        status = '注意保存';
+        color = '#f39c12';
+      }
+      return { ...item, status: status, color: color };
+    });
+
+    this.setData({
+      score: score,
+      temp: data.temp || 0,
+      hum: data.hum || 0,
+      foodGasList: foodGasList,
+      coValue: coValue,
+      coWarning: coWarning,
+      guess: guess,
+      latestAlarm: latestAlarm,
+      foodExpiryList: foodExpiryList
+    });
+  }
+});

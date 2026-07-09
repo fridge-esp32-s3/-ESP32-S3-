@@ -1,0 +1,33 @@
+<view class="container">
+  <view class="alarm-header">
+    <text class="alarm-title">📋 报警记录</text>
+    <view class="header-actions">
+      <text class="alarm-count" wx:if="{{hasAlarm}}">共 {{alarmList.length}} 条</text>
+      <view class="clear-btn" bindtap="clearAlarm" wx:if="{{hasAlarm}}">
+        <text>清空</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="alarm-list" wx:if="{{hasAlarm}}">
+    <view class="alarm-item" wx:for="{{alarmList}}" wx:key="id">
+      <view class="alarm-level level-{{item.level}}"></view>
+      <view class="alarm-content">
+        <view class="alarm-type">{{item.type}}</view>
+        <view class="alarm-desc">{{item.detail}}</view>
+        <view class="alarm-time">{{item.time}}</view>
+      </view>
+      <view class="alarm-tag {{item.level}}">{{item.levelText}}</view>
+    </view>
+  </view>
+
+  <view class="empty-state" wx:else>
+    <text class="empty-icon">✅</text>
+    <text class="empty-text">暂无报警记录</text>
+    <text class="empty-sub">一切正常</text>
+  </view>
+
+  <view class="bottom-tip">
+    <text>💡 报警记录自动保存，最多50条</text>
+  </view>
+</view>

@@ -1,0 +1,170 @@
+<view class="container">
+  <!-- 顶部标题栏 -->
+  <view class="header">
+    <text class="title">智能冰箱卫士</text>
+    <view class="header-right">
+      <text class="status {{connected ? 'online' : 'offline'}}">{{connected ? '在线' : '离线'}}</text>
+      <view class="connect-btn" bindtap="reconnect">
+        <text class="connect-text">连接</text>
+      </view>
+      <view class="connect-btn" bindtap="simulateBlow" style="margin-left:4px;">
+        <text class="connect-text">💨</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 鲜度评分 -->
+  <view class="score-circle {{score >= 80 ? 'good' : (score >= 50 ? 'warn' : 'bad')}}">
+    <text class="score-num">{{score}}</text>
+    <text class="score-label">鲜度评分</text>
+  </view>
+
+  <!-- 温湿度 -->
+  <view class="env-row">
+    <text class="env-text">🌡️ 温度 {{temp}}℃</text>
+    <text class="env-text">💧 湿度 {{hum}}%</text>
+  </view>
+
+  <!-- 气体列表 -->
+  <view class="section-title">食物腐败监测</view>
+  <view class="gas-list">
+    <view class="gas-row" wx:for="{{foodGasList}}" wx:key="name">
+      <view class="gas-info">
+        <text class="gas-name">{{item.name}}</text>
+        <text class="gas-desc">{{item.desc}}</text>
+      </view>
+      <view class="gas-value-box">
+        <text class="gas-value">{{item.value}}</text>
+        <text class="gas-unit">ppm</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 一氧化碳 -->
+  <view class="co-section">
+    <view class="co-header">
+      <text class="co-title">一氧化碳 安全监测</text>
+      <text class="co-tag {{coWarning ? 'danger' : 'safe'}}">{{coWarning ? '⚠️ 偏高' : '✓ 正常'}}</text>
+    </view>
+    <view class="co-value-row">
+      <text class="co-value">{{coValue}}</text>
+      <text class="co-unit">ppm</text>
+    </view>
+    <text class="co-tip">监测厨房煤气泄漏风险，超标时手机震动提醒</text>
+  </view>
+
+  <!-- 食物过期预测 -->
+  <view class="section-title" style="margin-top:24px;">📅 食物过期预测</view>
+  <view class="expiry-card">
+    <view class="expiry-item" wx:for="{{foodExpiryList}}" wx:key="name">
+      <text class="expiry-name">{{item.name}}</text>
+      <view class="expiry-right">
+        <text class="expiry-days" style="color: {{item.color}};">{{item.days}}天</text>
+        <text class="expiry-status" style="color: {{item.color}};">{{item.status}}</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 底部提醒 -->
+  <view class="guess-box" wx:if="{{guess}}">
+    <text class="guess-text">📦 {{guess}}</text>
+  </view>
+  <view class="alarm-bar" wx:if="{{latestAlarm}}">
+    <text class="alarm-text">🔔 {{latestAlarm}}</text>
+  </view>
+
+  <!-- ===== 离线提示 ===== -->
+  <view class="offline-banner" wx:if="{{!connected}}">
+    <text class="offline-icon">⚠️</text>
+    <text class="offline-text">设备离线，请点击“连接”</text>
+  </view>
+
+  <!-- ===== 控制板子 ===== -->
+  <view class="section-title" style="margin-top:30px;">🎮 控制板子</view>
+
+  <!-- LED控制 -->
+  <view class="control-card">
+    <view class="control-row-simple">
+      <text class="control-card-title">💡 LED控制</text>
+      <view class="control-btn-group">
+        <view class="ctrl-btn ctrl-on {{ledState ? 'active' : ''}}" bindtap="handleLedOn">开</view>
+        <view class="ctrl-btn ctrl-off {{!ledState ? 'active' : ''}}" bindtap="handleLedOff">关</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 传感器开关 -->
+  <view class="control-card">
+    <text class="control-card-title">📡 传感器开关</text>
+    <view class="switch-grid">
+      <view class="switch-item" wx:for="{{sensorSwitches}}" wx:key="key">
+        <text class="switch-name">{{item.name}}</text>
+        <view class="switch-btn {{item.enabled ? 'on' : 'off'}}" bindtap="toggleSensor" data-index="{{index}}">
+          <text>{{item.enabled ? '开' : '关'}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 蜂鸣器 + 报警 -->
+  <view class="control-card">
+    <view class="control-row-simple">
+      <text class="control-card-title">🔊 蜂鸣器</text>
+      <view class="switch-btn {{buzzerEnabled ? 'on' : 'off'}}" bindtap="toggleBuzzer">
+        <text>{{buzzerEnabled ? '已开启' : '已关闭'}}</text>
+      </view>
+    </view>
+    <view class="control-row-simple" style="margin-top:12px;">
+      <text class="control-card-title">🔔 报警控制</text>
+      <view class="control-btn-group">
+        <view class="ctrl-btn ctrl-alarm" bindtap="triggerAlarm">触发报警</view>
+        <view class="ctrl-btn ctrl-stop" bindtap="stopAlarm">停止报警</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 阈值调节 -->
+  <view class="control-card">
+    <text class="control-card-title">⚙️ 报警阈值</text>
+    <view class="threshold-row">
+      <view class="threshold-btn" bindtap="thresholdDown">−</view>
+      <text class="threshold-value">{{threshold}}</text>
+      <view class="threshold-btn" bindtap="thresholdUp">+</view>
+      <text class="threshold-tip">评分低于此值触发报警</text>
+    </view>
+  </view>
+
+  <!-- ===== AI语音助手 ===== -->
+  <view class="control-card">
+    <text class="control-card-title">🎤 AI语音助手</text>
+    <view class="voice-row">
+      <view class="voice-btn {{aiListening ? 'listening' : ''}}" bindtap="startRealVoice">
+        <text>{{aiListening ? '🎤 聆听中...' : '🎙️ 点击说话'}}</text>
+      </view>
+    </view>
+    <text class="voice-response" wx:if="{{aiResponse}}">{{aiResponse}}</text>
+  </view>
+
+  <!-- 预测 + 电池 -->
+  <view class="control-card">
+    <view class="control-row-simple">
+      <text class="control-card-title">📊 腐败预测</text>
+      <view class="ctrl-btn ctrl-query" bindtap="queryPrediction">获取预测</view>
+    </view>
+    <view class="control-row-simple" style="margin-top:12px;">
+      <text class="control-card-title">🔋 电池电量</text>
+      <view class="battery-group">
+        <view class="battery-bar">
+          <view class="battery-fill" style="width: {{batteryLevel}};"></view>
+        </view>
+        <text class="battery-text">{{batteryLevel}}%</text>
+        <view class="ctrl-btn ctrl-query" bindtap="queryBattery" style="padding:4px 12px;font-size:12px;">刷新</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 控制反馈 -->
+  <view class="control-feedback" wx:if="{{controlFeedback}}">
+    <text>{{controlFeedback}}</text>
+  </view>
+</view>

@@ -1,0 +1,29 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/alarm/alarm"
+  ],
+  "window": {
+    "navigationBarTitleText": "智能冰箱卫士",
+    "navigationBarBackgroundColor": "#f5effa",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#fdf6f0"
+  },
+  "tabBar": {
+    "color": "#b8a6c7",
+    "selectedColor": "#6C5CE7",
+    "backgroundColor": "#faf0f6",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页"
+      },
+      {
+        "pagePath": "pages/alarm/alarm",
+        "text": "报警"
+      }
+    ]
+  },
+  "sitemapLocation": "sitemap.json"
+}
